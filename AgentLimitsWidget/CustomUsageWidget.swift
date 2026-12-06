@@ -191,9 +191,17 @@ private struct CustomUsageWidgetEntryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(entry.descriptor?.displayName ?? "widget.custom.title".widgetLocalized())
-                .font(.headline)
-                .padding(.top, 8)
+            HStack(alignment: .firstTextBaseline) {
+                Text(entry.descriptor?.displayName ?? "widget.custom.title".widgetLocalized())
+                    .font(.headline)
+                if family == .systemSmall, let snapshot = entry.snapshot {
+                    Spacer(minLength: 4)
+                    Text(WidgetUpdateTimeFormatter.formatUpdateTime(since: snapshot.fetchedAt))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.top, 8)
             content
         }
         .padding(.vertical, 4)
@@ -232,37 +240,60 @@ private struct CustomUsageWidgetEntryView: View {
                 .padding(.top, WidgetDonutLayout.contentTopPadding)
             } else {
                 GeometryReader { proxy in
-                    let donutSize = WidgetDonutLayout.donutSize(availableWidth: proxy.size.width, columnCount: windows.count)
-                    donutRow(windows: windows, providerID: descriptor.providerID, donutSize: donutSize)
+                    let donutSize = min(
+                        WidgetDonutLayout.donutSize(availableWidth: proxy.size.width, columnCount: windows.count),
+                        WidgetDonutLayout.contentHeight - WidgetDonutLayout.columnHeight(donutSize: 0) - Self.resetCaptionHeight
+                    )
+                    donutRow(windows: windows, providerID: descriptor.providerID, donutSize: donutSize, showsReset: true)
                         .frame(
-                            height: WidgetDonutLayout.columnHeight(donutSize: donutSize),
+                            height: WidgetDonutLayout.columnHeight(donutSize: donutSize) + Self.resetCaptionHeight,
                             alignment: .center
                         )
                 }
                 .frame(height: WidgetDonutLayout.contentHeight)
                 .padding(.top, WidgetDonutLayout.contentTopPadding)
             }
-            Text("\("widget.updatedAt".widgetLocalized()) \(WidgetUpdateTimeFormatter.formatUpdateTime(since: snapshot.fetchedAt))")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .padding(.top, -6)
+            if family == .systemMedium {
+                Text("\("widget.updatedAt".widgetLocalized()) \(WidgetUpdateTimeFormatter.formatUpdateTime(since: snapshot.fetchedAt))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, -6)
+            }
         } else {
             unavailableView("widget.notFetched".widgetLocalized())
         }
     }
 
-    private func donutRow(windows: [SemanticUsageWindow], providerID: String, donutSize: CGFloat) -> some View {
+    private static let resetCaptionHeight: CGFloat = 13
+
+    private func donutRow(
+        windows: [SemanticUsageWindow],
+        providerID: String,
+        donutSize: CGFloat,
+        showsReset: Bool = false
+    ) -> some View {
         HStack(spacing: windows.count == 1 ? 0 : WidgetDonutLayout.columnSpacing) {
             ForEach(windows, id: \.kind) { window in
-                CustomUsageDonutColumn(
-                    serviceKey: .custom(providerID),
-                    window: window,
-                    displayMode: displayMode,
-                    size: donutSize
-                )
+                VStack(spacing: 0) {
+                    CustomUsageDonutColumn(
+                        serviceKey: .custom(providerID),
+                        window: window,
+                        displayMode: displayMode,
+                        size: donutSize
+                    )
+                    if showsReset {
+                        Text(WidgetResetCaptionFormatter.caption(for: window))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(window.kind == .fiveHours ? .secondary : .primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(height: Self.resetCaptionHeight)
+                    }
+                }
                 .frame(maxWidth: .infinity)
                 .frame(
-                    height: WidgetDonutLayout.columnHeight(donutSize: donutSize),
+                    height: WidgetDonutLayout.columnHeight(donutSize: donutSize)
+                        + (showsReset ? Self.resetCaptionHeight : 0),
                     alignment: .center
                 )
             }
@@ -431,5 +462,26 @@ private extension SemanticUsageWindowKind {
         case .oneMonth: return "widget.monthlyLimit".widgetLocalized()
         case .custom: return "widget.customLimit".widgetLocalized()
         }
+    }
+}
+
+/// Small-widget reset caption: clock time for resets within a day, weekday and hour within a week, date beyond.
+/// Absolute times stay correct between timeline reloads, unlike countdowns.
+enum WidgetResetCaptionFormatter {
+    static func caption(for window: SemanticUsageWindow, now: Date = Date()) -> String {
+        guard let resetAt = window.resetAt, resetAt > now else { return "–" }
+        let interval = resetAt.timeIntervalSince(now)
+        let template: String
+        if interval < 20 * 60 * 60 {
+            template = "jmm"
+        } else if interval < 6.5 * 24 * 60 * 60 {
+            template = "EEE j"
+        } else {
+            template = "MMM d"
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale.autoupdatingCurrent
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        return formatter.string(from: resetAt)
     }
 }
